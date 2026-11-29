@@ -3,16 +3,13 @@ name: Build sing-box testing (Linux musl, Android)
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Version tag or temporary tag when building from commit hash (e.g. 1.13.0-rc.4)'
-        required: true
       commit_hash:
-        description: 'Optional commit hash to build from (overrides version tag)'
+        description: 'Optional commit hash to build from (defaults to the latest reF1nd-testing commit)'
         required: false
         default: ''
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.version }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.commit_hash }}
   cancel-in-progress: true
 
 env:
@@ -24,28 +21,34 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       source_sha: ${{ steps.source.outputs.source_sha }}
+      version: ${{ steps.source.outputs.version }}
     steps:
       - name: Checkout sing-box
         uses: actions/checkout@v6
         with:
           repository: reF1nd/sing-box
-          ref: ${{ inputs.commit_hash != '' && inputs.commit_hash || format('v{0}', inputs.version) }}
+          ref: ${{ inputs.commit_hash != '' && inputs.commit_hash || 'reF1nd-testing' }}
           path: sing-box
           fetch-depth: 1
+          fetch-tags: true
 
-      - name: Resolve source commit
+      - name: Resolve source commit and version
         id: source
         run: |
           set -euo pipefail
-          if [[ ! "$INPUT_VERSION" =~ ^[0-9A-Za-z][0-9A-Za-z.+-]*$ ]]; then
-            echo "invalid version: $INPUT_VERSION" >&2
+          source_sha=$(git -C sing-box rev-parse HEAD)
+          version=$(git -C sing-box describe --tags --always --abbrev=7 2>/dev/null || true)
+          if [[ -z "${version}" ]]; then
+            version=$(git -C sing-box rev-parse --short=7 HEAD)
+          fi
+          version=${version#v}
+          if [[ ! "$version" =~ ^[0-9A-Za-z][0-9A-Za-z.+-]*$ ]]; then
+            echo "invalid version: $version" >&2
             exit 1
           fi
-          source_sha=$(git -C sing-box rev-parse HEAD)
           echo "source_sha=${source_sha}" >> "$GITHUB_OUTPUT"
-          echo "Resolved sing-box source: ${source_sha}"
-        env:
-          INPUT_VERSION: ${{ inputs.version }}
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "Resolved sing-box source: ${source_sha} (${version})"
 
   build_cli:
     name: Build CLI ${{ matrix.platform }}-${{ matrix.arch }} ${{ matrix.variant || 'binary' }}
@@ -97,7 +100,7 @@ jobs:
         run: |
           set -xeuo pipefail
           cd sing-box
-          TAG="v${{ github.event.inputs.version }}"
+          TAG="v${{ needs.resolve_source.outputs.version }}"
           git tag -f "${TAG}" "${{ needs.resolve_source.outputs.source_sha }}"
 
       - name: Restore Go modules
@@ -126,7 +129,7 @@ jobs:
           fi
           go build -v -trimpath -o "dist/${{ matrix.binary }}" \
             -tags "$BUILD_TAGS" \
-            -ldflags "-X github.com/sagernet/sing-box/constant.Version=${{ github.event.inputs.version }} ${LDFLAGS_SHARED} -s -w -buildid=" \
+            -ldflags "-X github.com/sagernet/sing-box/constant.Version=${{ needs.resolve_source.outputs.version }} ${LDFLAGS_SHARED} -s -w -buildid=" \
             ./cmd/sing-box
         env:
           CGO_ENABLED: ${{ matrix.cgo || '0' }}
@@ -138,7 +141,7 @@ jobs:
         shell: bash
         run: |
           cd sing-box/dist
-          DIR_NAME="sing-box-${{ github.event.inputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}${{ matrix.archive_suffix }}"
+          DIR_NAME="sing-box-${{ needs.resolve_source.outputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}${{ matrix.archive_suffix }}"
           mkdir -p "$DIR_NAME"
           cp ../LICENSE "$DIR_NAME/"
           cp "${{ matrix.binary }}" "$DIR_NAME/"
@@ -191,7 +194,7 @@ jobs:
             --arg repository "${{ github.repository }}" \
             --arg head_branch "${{ github.ref_name }}" \
             --arg head_sha "${{ github.sha }}" \
-            --arg version "${{ inputs.version }}" \
+            --arg version "${{ needs.resolve_source.outputs.version }}" \
             --arg source_sha "${{ needs.resolve_source.outputs.source_sha }}" \
             --arg built_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --argjson run_id "${{ github.run_id }}" \
