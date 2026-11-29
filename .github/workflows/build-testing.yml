@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BUILD_TAGS: with_ebpf,with_quic,with_clash_api,with_tailscale,badlinkname,tfogo_checklinkname0
+  BUILD_TAGS: with_ebpf,with_quic,with_clash_api,with_acme,with_tailscale,badlinkname,tfogo_checklinkname0
 
 jobs:
   resolve_source:
